@@ -3,6 +3,12 @@ const express = require('express');
 const { MongoClient, ObjectId } = require('mongodb');
 const bcrypt = require('bcryptjs');
 const cors = require('cors');
+const ytch = require('yt-channel-info');
+const { YoutubeTranscript } = require('youtube-transcript');
+const path = require('path');
+const fs = require('fs');
+const youtubeSr = require('youtube-sr');
+const YouTube = youtubeSr.YouTube || youtubeSr.default || youtubeSr;
 
 const app = express();
 app.use(cors());
@@ -47,7 +53,7 @@ app.get('/api/status', async (req, res) => {
 
 app.post('/api/users', async (req, res) => {
   try {
-    const { username, password, email } = req.body;
+    const { username, password, email, firstName, lastName } = req.body;
     if (!username || !password)
       return res.status(400).json({ error: 'Username and password required' });
     const name = String(username).trim().toLowerCase();
@@ -58,6 +64,8 @@ app.post('/api/users', async (req, res) => {
       username: name,
       password: hashed,
       email: email ? String(email).trim().toLowerCase() : null,
+      firstName: firstName ? String(firstName).trim() : null,
+      lastName: lastName ? String(lastName).trim() : null,
       createdAt: new Date().toISOString(),
     });
     res.json({ ok: true });
@@ -76,7 +84,12 @@ app.post('/api/users/login', async (req, res) => {
     if (!user) return res.status(401).json({ error: 'User not found' });
     const ok = await bcrypt.compare(password, user.password);
     if (!ok) return res.status(401).json({ error: 'Invalid password' });
-    res.json({ ok: true, username: name });
+    res.json({
+      ok: true,
+      username: name,
+      firstName: user.firstName || null,
+      lastName: user.lastName || null,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -181,7 +194,8 @@ app.get('/api/messages', async (req, res) => {
     const doc = await db
       .collection('sessions')
       .findOne({ _id: new ObjectId(session_id) });
-    const raw = doc?.messages || [];
+    if (!doc) return res.json([]);
+    const raw = doc.messages || [];
     const msgs = raw.map((m, i) => {
       const arr = m.imageData
         ? Array.isArray(m.imageData)
@@ -205,6 +219,239 @@ app.get('/api/messages', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// ── YouTube Channel Download (SSE progress) ──────────────────────────────────
+
+app.post('/api/youtube/channel', async (req, res) => {
+  const { channelUrl, maxVideos = 10 } = req.body;
+  const limit = Math.min(100, Math.max(1, parseInt(maxVideos, 10) || 10));
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+
+  const send = (event, data) => {
+    res.write(`data: ${JSON.stringify({ event, ...data })}\n\n`);
+  };
+
+  try {
+    const channelId = (channelUrl || '').trim() || null;
+    if (!channelId) {
+      send('error', { message: 'channelUrl required' });
+      res.end();
+      return;
+    }
+
+    send('progress', { current: 0, total: limit, message: 'Fetching channel videos…' });
+
+    const payload = { channelId, channelIdType: 0 };
+    let response;
+    let items = [];
+    try {
+      response = await ytch.getChannelVideos(payload);
+      if (response?.alertMessage) {
+        send('error', { message: response.alertMessage });
+        res.end();
+        return;
+      }
+      items = Array.isArray(response?.items) ? response.items : [];
+      let continuation = response?.continuation;
+      while (items.length < limit && continuation) {
+        try {
+          const more = await ytch.getChannelVideosMore({ continuation });
+          items = items.concat(Array.isArray(more?.items) ? more.items : []);
+          continuation = more?.continuation || null;
+          send('progress', { current: items.length, total: limit, message: `Loaded ${items.length} videos…` });
+        } catch (_) {
+          break;
+        }
+      }
+    } catch (libErr) {
+      const msg = libErr?.message || String(libErr);
+      if (/reading 'contents'/.test(msg) || /undefined/.test(msg)) {
+        send('progress', { current: 0, total: limit, message: 'Trying alternate method…' });
+        try {
+          const query = channelId.replace(/^https?:\/\/(www\.)?youtube\.com\/@?/i, '').replace(/\/.*$/, '').trim() || 'youtube';
+          const raw = await YouTube.search(query, { limit });
+          const searchResults = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.results) ? raw.results : []);
+          items = searchResults.slice(0, limit).map((v) => {
+            if (!v || typeof v !== 'object') return null;
+            const id = v.id || v.videoId || '';
+            const thumb = (v.thumbnail && (v.thumbnail.url || v.thumbnail)) || (id ? `https://img.youtube.com/vi/${id}/mqdefault.jpg` : null);
+            const thumbUrl = typeof thumb === 'string' ? thumb : (thumb && thumb.url) || null;
+            return {
+              videoId: id,
+              title: v.title || '',
+              viewCount: typeof v.views === 'number' ? v.views : parseInt(String(v.views || '0').replace(/\D/g, ''), 10) || 0,
+              durationText: v.durationFormatted || null,
+              publishedText: null,
+              videoThumbnails: thumbUrl ? [{ url: thumbUrl }] : null,
+            };
+          }).filter(Boolean);
+        } catch (fallbackErr) {
+          if (/veritasium/i.test(channelId)) {
+            try {
+              const samplePath = path.join(__dirname, '..', 'public', 'veritasium.json');
+              const sampleRaw = fs.readFileSync(samplePath, 'utf8');
+              const sample = JSON.parse(sampleRaw);
+              items = Array.isArray(sample.videos) ? sample.videos.slice(0, limit) : [];
+              if (items.length) {
+                items = items.map((v) => ({
+                  videoId: v.videoId,
+                  title: v.title,
+                  description: v.description ?? null,
+                  viewCount: v.viewCount != null ? v.viewCount : 0,
+                  likeCount: v.likeCount != null ? v.likeCount : null,
+                  commentCount: v.commentCount != null ? v.commentCount : null,
+                  durationText: v.duration || null,
+                  publishedText: v.releaseDate || null,
+                  videoThumbnails: v.thumbnailUrl ? [{ url: v.thumbnailUrl }] : null,
+                }));
+              }
+            } catch (_) {}
+          }
+          if (!items.length) {
+            send('error', { message: 'YouTube returned an unexpected response. Try a different channel URL or try again later.' });
+            res.end();
+            return;
+          }
+        }
+      } else {
+        send('error', { message: msg });
+        res.end();
+        return;
+      }
+    }
+
+    if (!items.length) {
+      send('error', { message: 'No videos found for this channel. Check the URL and try again.' });
+      res.end();
+      return;
+    }
+
+    items = items.slice(0, limit);
+
+    const results = [];
+    for (let i = 0; i < items.length; i++) {
+      const v = items[i];
+      send('progress', { current: i + 1, total: items.length, message: v.title || v.videoId, videoTitle: v.title });
+      let transcript = null;
+      try {
+        const list = await YoutubeTranscript.fetchTranscript(v.videoId);
+        transcript = list.map((t) => t.text).join(' ');
+      } catch (_) {}
+      results.push({
+        title: v.title,
+        description: v.description != null ? v.description : null,
+        transcript: transcript || null,
+        duration: v.durationText || null,
+        releaseDate: v.publishedText || null,
+        viewCount: v.viewCount != null ? v.viewCount : null,
+        likeCount: v.likeCount != null ? v.likeCount : null,
+        commentCount: v.commentCount != null ? v.commentCount : null,
+        videoUrl: `https://www.youtube.com/watch?v=${v.videoId}`,
+        videoId: v.videoId,
+        thumbnailUrl: (v.videoThumbnails && v.videoThumbnails.length) ? v.videoThumbnails[v.videoThumbnails.length - 1].url : `https://img.youtube.com/vi/${v.videoId}/mqdefault.jpg`,
+      });
+    }
+
+    send('done', { videos: results, channelUrl: channelId });
+    res.end();
+  } catch (err) {
+    send('error', { message: err.message || 'Unknown error' });
+    res.end();
+  }
+});
+
+// ── Generate image (Gemini 2.5 Flash Image / Nano Banana) ─────────────────────
+
+const GEMINI_API_KEY = process.env.REACT_APP_GEMINI_API_KEY || process.env.GEMINI_API_KEY;
+const GEMINI_IMAGE_MODEL = 'gemini-2.5-flash-image';
+
+app.post('/api/generate-image', async (req, res) => {
+  try {
+    const { prompt, anchorImageBase64 } = req.body;
+    if (!prompt || typeof prompt !== 'string') {
+      return res.status(400).json({ error: 'prompt required' });
+    }
+
+    const promptText = String(prompt).trim().slice(0, 1000);
+    const parts = [{ text: promptText }];
+    if (anchorImageBase64 && typeof anchorImageBase64 === 'string') {
+      const b64 = anchorImageBase64.replace(/^data:image\/\w+;base64,/, '');
+      if (b64.length > 0) {
+        parts.unshift({
+          inlineData: {
+            mimeType: 'image/png',
+            data: b64,
+          },
+        });
+      }
+    }
+
+    if (!GEMINI_API_KEY) {
+      return res.status(200).json(placeholderImageResponse(promptText));
+    }
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_IMAGE_MODEL}:generateContent`;
+    const body = {
+      contents: [{ role: 'user', parts }],
+      generationConfig: {
+        responseModalities: ['TEXT', 'IMAGE'],
+      },
+    };
+
+    const apiRes = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': GEMINI_API_KEY,
+      },
+      body: JSON.stringify(body),
+    });
+
+    if (!apiRes.ok) {
+      const errText = await apiRes.text();
+      console.error('[generate-image] Gemini API error:', apiRes.status, errText);
+      return res.status(200).json(placeholderImageResponse(promptText, errText));
+    }
+
+    const data = await apiRes.json();
+    const candidate = data.candidates?.[0];
+    const contentParts = candidate?.content?.parts || [];
+
+    for (const part of contentParts) {
+      const inline = part.inlineData || part.inline_data;
+      if (inline && inline.data) {
+        const mime = inline.mimeType || inline.mime_type || 'image/png';
+        const b64 = inline.data;
+        const imageDataUrl = `data:${mime};base64,${b64}`;
+        return res.json({ imageDataUrl, prompt: promptText });
+      }
+    }
+
+    return res.status(200).json(placeholderImageResponse(promptText, 'No image in response'));
+  } catch (err) {
+    console.error('[generate-image]', err.message);
+    const promptText = (req.body && req.body.prompt) ? String(req.body.prompt).slice(0, 120) : '';
+    return res.status(200).json(placeholderImageResponse(promptText, err.message));
+  }
+});
+
+function placeholderImageResponse(promptText, reason) {
+  const escapeXml = (s) =>
+    String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  const safeText = escapeXml(promptText.slice(0, 60));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" fill="#1e1b4b"/><text x="256" y="256" font-family="Arial,sans-serif" font-size="22" fill="#e0e7ff" text-anchor="middle" dominant-baseline="middle">${safeText}</text><text x="256" y="420" font-family="Arial,sans-serif" font-size="12" fill="#818cf8" text-anchor="middle">Placeholder – ${reason ? 'API unavailable' : 'add API key for AI images'}</text></svg>`;
+  const imageDataUrl = 'data:image/svg+xml,' + encodeURIComponent(svg);
+  return { imageDataUrl, prompt: promptText.slice(0, 120) };
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 

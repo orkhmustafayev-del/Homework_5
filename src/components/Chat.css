@@ -959,6 +959,50 @@
   margin: 0 0 0.6rem 0.5rem;
 }
 
+/* ── Metric vs time & play video & generate image ─────────────────────── */
+.metric-vs-time-chart, .play-video-card, .generate-image-result { margin-top: 0.75rem; }
+.metric-vs-time-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; flex-wrap: wrap; gap: 0.5rem; }
+.metric-vs-time-label { font-size: 0.8rem; font-weight: 600; color: rgba(255,255,255,0.7); }
+.metric-vs-time-actions, .generate-image-actions { display: flex; gap: 0.5rem; }
+.chart-enlarge-btn, .chart-download-btn {
+  padding: 0.35rem 0.65rem;
+  font-size: 0.75rem;
+  background: rgba(255,255,255,0.08);
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 6px;
+  color: rgba(255,255,255,0.85);
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-block;
+}
+.chart-lightbox {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 1rem;
+}
+.chart-lightbox-inner { position: relative; background: #1e1b4b; border-radius: 12px; padding: 1rem; max-width: 95vw; max-height: 90vh; overflow: auto; }
+.play-video-card { max-width: 320px; }
+.play-video-link { text-decoration: none; color: inherit; display: block; border-radius: 12px; overflow: hidden; border: 1px solid rgba(255,255,255,0.1); transition: border-color 0.2s; }
+.play-video-link:hover { border-color: rgba(129,140,248,0.5); }
+.play-video-thumb-wrap { position: relative; aspect-ratio: 16/9; background: #111; }
+.play-video-thumb { width: 100%; height: 100%; object-fit: cover; }
+.play-video-thumb-placeholder { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.06); color: rgba(255,255,255,0.35); font-size: 0.75rem; }
+.play-video-play-icon { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 3rem; color: rgba(255,255,255,0.9); text-shadow: 0 0 20px rgba(0,0,0,0.8); }
+.play-video-title { margin: 0.5rem 0.75rem 0.75rem; font-size: 0.9rem; font-weight: 500; color: rgba(255,255,255,0.9); line-height: 1.3; }
+.generate-image-result { display: flex; flex-direction: column; gap: 0.5rem; }
+.generate-image-caption { font-size: 0.8rem; font-weight: 600; color: rgba(255,255,255,0.6); letter-spacing: 0.02em; }
+.generate-image-preview-btn { padding: 0; border: none; background: none; cursor: pointer; border-radius: 8px; overflow: hidden; max-width: 280px; min-height: 200px; display: block; text-align: left; }
+.generate-image-preview { display: block; max-width: 100%; width: 280px; height: 280px; object-fit: contain; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.2); }
+.generate-image-fallback { width: 280px; min-height: 200px; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.06); border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); color: rgba(255,255,255,0.5); font-size: 0.85rem; }
+.generate-image-placeholder-card { width: 280px; min-height: 200px; background: linear-gradient(135deg, #312e81 0%, #1e1b4b 100%); border: 1px solid rgba(199,210,254,0.25); border-radius: 8px; display: flex; align-items: center; justify-content: center; padding: 1.25rem; }
+.generate-image-placeholder-card-lightbox { min-width: 320px; min-height: 280px; padding: 1.5rem; }
+.generate-image-placeholder-inner { display: flex; flex-direction: column; align-items: center; gap: 0.75rem; text-align: center; }
+.generate-image-placeholder-label { font-size: 0.85rem; font-weight: 600; color: rgba(224,231,255,0.95); }
+.generate-image-placeholder-prompt { margin: 0; font-size: 0.95rem; color: #e0e7ff; line-height: 1.4; max-width: 100%; }
+.generate-image-placeholder-hint { font-size: 0.7rem; color: rgba(129,140,248,0.7); }
+.generate-image-lightbox-img { max-width: 90vw; max-height: 85vh; border-radius: 8px; display: block; }
+.generate-image-lightbox-actions { display: flex; gap: 0.5rem; margin-top: 0.75rem; justify-content: center; }
+.lightbox-close-btn { position: absolute; top: 0.5rem; right: 0.5rem; width: 36px; height: 36px; border: none; background: rgba(255,255,255,0.15); color: #fff; font-size: 1.5rem; line-height: 1; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; transition: background 0.2s; }
+.lightbox-close-btn:hover { background: rgba(255,255,255,0.25); }
+
 /* ── Empty state ─────────────────────────────────────────────────────────── */
 
 .chat-empty-state {
